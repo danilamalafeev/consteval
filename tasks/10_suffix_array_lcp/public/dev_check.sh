@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+CXX="${CXX:-clang++}"
+DIR="$(cd "$(dirname "$0")" && pwd)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/consteval_dev_10.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+
+VFLAGS=(-std=c++20 -O1 -g -fno-lto -fsanitize=address,undefined -fno-sanitize-recover=all -I"$DIR")
+"$CXX" "${VFLAGS[@]}" -DTASK_NS=ref  -c "$DIR/ref.cpp"        -o "$TMP/v_ref.o"
+"$CXX" "${VFLAGS[@]}" -DTASK_NS=cand -c "$DIR/cand.cpp"       -o "$TMP/v_cand.o"
+"$CXX" "${VFLAGS[@]}"                -c "$DIR/dev_verify.cpp" -o "$TMP/v_main.o"
+"$CXX" "${VFLAGS[@]}" "$TMP/v_main.o" "$TMP/v_ref.o" "$TMP/v_cand.o" -o "$TMP/dev_verify"
+"$TMP/dev_verify"
+
+BFLAGS=(-std=c++20 -O3 -fno-lto -DNDEBUG -I"$DIR")
+"$CXX" "${BFLAGS[@]}" -DTASK_NS=ref  -c "$DIR/ref.cpp"       -o "$TMP/b_ref.o"
+"$CXX" "${BFLAGS[@]}" -DTASK_NS=cand -c "$DIR/cand.cpp"      -o "$TMP/b_cand.o"
+"$CXX" "${BFLAGS[@]}"                -c "$DIR/dev_bench.cpp" -o "$TMP/b_main.o"
+"$CXX" "${BFLAGS[@]}" "$TMP/b_main.o" "$TMP/b_ref.o" "$TMP/b_cand.o" -o "$TMP/dev_bench"
+"$TMP/dev_bench"
