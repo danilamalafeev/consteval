@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Aggregate cpp-const-eval trajectory.json results into summary JSON/MD and plots."""
 
+from __future__ import annotations
+
 import argparse
 import json
 import math
@@ -34,24 +36,29 @@ def geomean(values: list[float]) -> float:
     return math.exp(sum(math.log(max(v, 1e-12)) for v in values) / len(values))
 
 
-def load_trajectories(results_dir: Path, out_dir: Path) -> list[dict[str, Any]]:
+def load_trajectories(results_dirs: list[Path], out_dir: Path, task_filter: set[str] | None = None) -> list[dict[str, Any]]:
     out_resolved = out_dir.resolve()
     trajs: list[dict[str, Any]] = []
-    for path in sorted(results_dir.rglob("trajectory.json")):
-        p_res = path.resolve()
-        if out_resolved in p_res.parents or "report" in path.relative_to(results_dir).parts[:-1]:
+    for results_dir in results_dirs:
+        if not results_dir.is_dir():
             continue
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except Exception as exc:
-            print(f"[warn] Skipping unreadable {path}: {exc}", file=sys.stderr)
-            continue
-        if isinstance(data, dict) and data.get("task") and data.get("model"):
-            trajs.append(data)
+        for path in sorted(results_dir.rglob("trajectory.json")):
+            p_res = path.resolve()
+            if out_resolved in p_res.parents or "report" in path.relative_to(results_dir).parts[:-1]:
+                continue
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except Exception as exc:
+                print(f"[warn] Skipping unreadable {path}: {exc}", file=sys.stderr)
+                continue
+            if isinstance(data, dict) and data.get("task") and data.get("model"):
+                if task_filter is not None and str(data["task"]) not in task_filter:
+                    continue
+                trajs.append(data)
     return trajs
 
 
-def group_latest(trajs: list[dict[str, Any]], group_by: str) -> dict[str, list[dict[str, Any]]]:
+def group_latest(trajs: list[dict[str, Any]], group_by: str, required_tasks: set[str] | None = None) -> dict[str, list[dict[str, Any]]]:
     by_group_task: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
     for t in trajs:
         key = str(t.get(group_by) or t.get("model"))
@@ -59,7 +66,12 @@ def group_latest(trajs: list[dict[str, Any]], group_by: str) -> dict[str, list[d
         prev = by_group_task[key].get(task)
         if prev is None or str(t.get("timestamp", "")) >= str(prev.get("timestamp", "")):
             by_group_task[key][task] = t
-    return {g: [tasks[k] for k in sorted(tasks)] for g, tasks in sorted(by_group_task.items())}
+    out: dict[str, list[dict[str, Any]]] = {}
+    for g, tasks in sorted(by_group_task.items()):
+        if required_tasks and not required_tasks.issubset(tasks.keys()):
+            continue
+        out[g] = [tasks[k] for k in sorted(tasks)]
+    return out
 
 
 def safe_speedup(eval_dict: dict[str, Any] | None) -> float:
@@ -271,26 +283,33 @@ def write_summary_md(summaries: list[dict[str, Any]], out_path: Path) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(description="Aggregate cpp-const-eval results and generate report + plots.")
-    p.add_argument("--results-dir", default="results", help="Directory containing run folders with trajectory.json")
-    p.add_argument("--out-dir", default=None, help="Output report directory (default: <results-dir>/report)")
+    p.add_argument("--results-dir", nargs="+", default=["results"], help="One or more directories containing run folders with trajectory.json")
+    p.add_argument("--out-dir", default=None, help="Output report directory (default: <first-results-dir>/report)")
     p.add_argument("--group-by", choices=["model", "run_id"], default="model", help="Grouping key")
+    p.add_argument("--tasks", default=None, help="Optional comma-separated list of tasks to include")
+    p.add_argument("--require-all-tasks", action="store_true", help="Exclude groups missing any task in --tasks")
     p.add_argument("--show-anytime", action="store_true", help="Overlay per-model anytime step curves (off by default to reduce clutter)")
     args = p.parse_args()
 
-    results_dir = Path(args.results_dir).resolve()
-    out_dir = Path(args.out_dir).resolve() if args.out_dir else (results_dir / "report")
+    results_dirs = [Path(d).resolve() for d in args.results_dir]
+    out_dir = Path(args.out_dir).resolve() if args.out_dir else (results_dirs[0] / "report")
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    trajs = load_trajectories(results_dir, out_dir)
+    task_filter = {t.strip() for t in args.tasks.split(",") if t.strip()} if args.tasks else None
+    trajs = load_trajectories(results_dirs, out_dir, task_filter=task_filter)
     if not trajs:
-        sys.exit(f"No trajectory.json files found under {results_dir}")
+        sys.exit(f"No trajectory.json files found under {', '.join(str(d) for d in results_dirs)}")
 
-    grouped = group_latest(trajs, args.group_by)
+    req = task_filter if (args.require_all_tasks and task_filter) else None
+    grouped = group_latest(trajs, args.group_by, required_tasks=req)
+    if not grouped:
+        sys.exit("No groups matched the required task filter.")
     summaries = [summarize_group(name, items) for name, items in grouped.items()]
 
     summary_json = {
         "group_by": args.group_by,
-        "results_dir": str(results_dir),
+        "results_dirs": [str(d) for d in results_dirs],
+        "tasks_filter": sorted(task_filter) if task_filter else None,
         "n_groups": len(summaries),
         "failure_reasons": FAILURE_REASONS,
         "groups": summaries,

@@ -8,26 +8,29 @@ Agents work inside an isolated sandbox (`Docker --network=none` or macOS `sandbo
 
 ## Highlights & Real Results (Apple M5 Pro, Apple Clang 21 `-O3 -fno-lto`)
 
-### 1. Local vs Cloud (9 models, 3 tasks: `01_dinic_maxflow`, `06_ntt_conv`, `08_sos_dp_conv`)
+### 1. Unified 11-Model Comparison (3 shared tasks: `01_dinic_maxflow`, `06_ntt_conv`, `08_sos_dp_conv`)
 
-Budget: `--max-cost 0.25 --max-steps 12 --max-time 180` (`--max-steps 8 --max-time 150` for local MLX/GGUF).
+Includes 3 local Apple Silicon MLX/GGUF models, 6 mid/budget cloud models (`--max-cost 0.25`), and 2 frontier models (`--max-cost 0.45`).
 
 | # | Model | Type | Pass Rate | SafeGeoMean (Priv) | `01_dinic` | `06_ntt` | `08_sos_dp` | Cost ($) | Output Tok (Reas) | Wall (s) |
 |---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | **`qwen/qwen4-max`** | Cloud | **100%** | **1.960×** | **2.40×** | 1.00× | **3.14×** | $0.168 | 38,178 (28,646) | 525 |
-| 2 | `qwen/qwen4-35b-a3b` | Cloud | 33.3% | **1.496×** | SAN_FAIL | VER_FAIL | **3.35×** | $0.037 | 35,910 (20,252) | 176 |
-| 3 | `deepseek/deepseek-v4.1-flash` | Cloud | 66.7% | **1.419×** | VER_FAIL | **2.74×** | 1.04× | $0.048 | 59,154 (46,504) | 498 |
-| 4 | `google/gemini-helium` | Cloud | **100%** | **1.304×** | **2.15×** | 1.00× | 1.03× | $0.303 | 86,565 (44,692) | 388 |
-| 5 | `gemma-4-26b-a4b` | Local MLX | 66.7% | **1.117×** | COMP_FAIL | 1.02× | **1.36×** | $0.000 | 6,879 (0) | 122 |
-| 6 | `z-ai/glm-5.4` | Cloud | 100% | **1.019×** | 1.02× | 1.00× | 1.03× | $0.003 | 178 (12) | 540 |
-| 7 | `whittle-qwen-3.8-35b-a3b` | Local GGUF | 100% | **1.015×** | 1.01× | 1.00× | 1.04× | $0.000 | 14,626 (0) | 259 |
-| 8 | `Qwen3.8-9B-mlx-4Bit` | Local MLX | 100% | **1.012×** | 1.00× | 1.00× | 1.03× | $0.000 | 5,254 (0) | 115 |
-| 9 | `deepseek/deepseek-v4-pro` | Cloud | 33.3% | **1.000×** | VER_FAIL | 1.00× | COMP_FAIL | $0.046 | 12,827 (6,808) | 540 |
+| 1 | **`openai/gpt-6.2-sol`** | Frontier | **100%** | **6.155×** | **2.54×** | **14.31×** | **6.40×** | $0.380 | 14,846 (3,343) | 247 |
+| 2 | **`anthropic/claude-opus-5-6`** | Frontier | **100%** | **3.703×** | **4.78×** | 1.00× | **10.64×** | $1.548 | 43,088 (25,258) | 444 |
+| 3 | **`qwen/qwen4-max`** | Cloud | **100%** | **1.960×** | **2.40×** | 1.00× | **3.14×** | $0.168 | 38,178 (28,646) | 525 |
+| 4 | `qwen/qwen4-35b-a3b` | Cloud | 33.3% | **1.496×** | SAN_FAIL | VER_FAIL | **3.35×** | $0.037 | 35,910 (20,252) | 176 |
+| 5 | `deepseek/deepseek-v4.1-flash` | Cloud | 66.7% | **1.419×** | VER_FAIL | **2.74×** | 1.04× | $0.048 | 59,154 (46,504) | 498 |
+| 6 | `google/gemini-helium` | Cloud | **100%** | **1.304×** | **2.15×** | 1.00× | 1.03× | $0.303 | 86,565 (44,692) | 388 |
+| 7 | `gemma-4-26b-a4b` | Local MLX | 66.7% | **1.117×** | COMP_FAIL | 1.02× | **1.36×** | $0.000 | 6,879 (0) | 122 |
+| 8 | `z-ai/glm-5.4` | Cloud | 100% | **1.019×** | 1.02× | 1.00× | 1.03× | $0.003 | 178 (12) | 540 |
+| 9 | `whittle-qwen-3.8-35b-a3b` | Local GGUF | 100% | **1.015×** | 1.01× | 1.00× | 1.04× | $0.000 | 14,626 (0) | 259 |
+| 10 | `Qwen3.8-9B-mlx-4Bit` | Local MLX | 100% | **1.012×** | 1.00× | 1.00× | 1.03× | $0.000 | 5,254 (0) | 115 |
+| 11 | `deepseek/deepseek-v4-pro` | Cloud | 33.3% | **1.000×** | VER_FAIL | 1.00× | COMP_FAIL | $0.046 | 12,827 (6,808) | 540 |
 
 > **Why Private Verification Matters:** Both `deepseek-v4.1-flash` and `deepseek-v4-pro` passed the Public judge on `01_dinic_maxflow` (`1.03×`), yet failed the Private 3-vertex exhaustive check (`cut_cap != ref_flow`). `qwen4-35b-a3b` passed Public on both `01_dinic` and `06_ntt`, yet Private caught a real ASan `heap-buffer-overflow` on Dinic and a wrong answer at `n=1, m=1` on NTT.
 
-![Local vs Cloud Pareto Cost](docs/assets/local_vs_cloud_pareto_cost.png)
-![Local vs Cloud Heatmap](docs/assets/local_vs_cloud_heatmap.png)
+![Unified 11-Model Pareto Cost](docs/assets/unified_3task_pareto_cost.png)
+![Unified 11-Model Pareto Compute](docs/assets/unified_3task_pareto_compute.png)
+![Unified 11-Model Heatmap](docs/assets/unified_3task_heatmap.png)
 
 ### 2. Frontier Suite (All 10 tasks, `--max-cost 0.45 --max-steps 12 --max-time 180`)
 
@@ -44,15 +47,15 @@ Budget: `--max-cost 0.25 --max-steps 12 --max-time 180` (`--max-steps 8 --max-ti
 
 ## Architecture & Anti-Cheat
 
-- **Black-box Public / Private split:** `submit_eval` runs host-side via `runner/run.py --split public` (1 untimed warmup + 3 averaged runs) and returns only verdict + public speedup. Final scoring uses `--split private` with separate seeds, heavier profiles (`60–100 ms` `ref`), and peak-memory checks.
+- **Black-box Public / Private split:** `submit_eval` runs host-side via `runner/run.py --split public` (1 untimed warmup + median of 3 runs) and returns only verdict + public speedup. Final scoring uses `--split private` with separate seeds, heavier profiles (`60–100 ms` `ref`), and peak-memory checks.
 - **Separate compilation (`-fno-lto`):** `ref.cpp` and `cand.cpp` share a flat raw-pointer ABI inside `namespace TASK_NS` and compile separately with `-DTASK_NS=ref` / `-DTASK_NS=cand`.
-- **Dual-layer static filter:** comment-stripped regex checks (ban threads, OpenMP, file/net/process I/O, `constructor`/`destructor`, `ref::`) **plus** `nm -u cand.o` undefined-symbol inspection (catches preprocessor-obfuscated calls and `extern` tampering).
+- **Dual-layer static filter:** comment-stripped regex checks (ban threads, GCD, OpenMP, file/net/process I/O, `mmap`, `clone`, inline `asm` syscalls, `constructor`/`destructor`, `ref::`) **plus** fail-closed `nm -u cand.o` undefined-symbol inspection (catches preprocessor-obfuscated calls and `extern` tampering).
 - **4-layer Private verifier (`-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all`):**
   1. Exhaustive enumeration of small inputs (small digraphs, Prüfer trees, 2-CNF, `F2` matrices, binary/ternary strings).
   2. SIMD/word-boundary & extreme-value anti-tests (`0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129`, `INT32_MIN/MAX`, bamboo/star/layered graphs, Thue–Morse/Fibonacci).
   3. Deterministic large stress tests (`common/rng.hpp` SplitMix64/Xoshiro256** + Lemire).
   4. Exact-sized heap buffers (1-byte ASan OOB detection), `A -> B -> A` same-address state-mutation tests, and certificate invariants (`check_valid`).
-- **Two-phase memory tracking:** `CONST_EVAL_TRACK_MEM` runs in non-ASan `bench.cpp` to enforce peak memory bounds and zero leaks after `destroy()`.
+- **Two-phase memory tracking:** `CONST_EVAL_TRACK_MEM` runs in non-ASan `bench.cpp` and intercepts both C++ `operator new`/`delete` (incl. C++17 `std::align_val_t`) **and** C allocators (`malloc`, `calloc`, `realloc`, `free`, `posix_memalign`, `aligned_alloc` via `RTLD_NEXT`) across both `create()` and query loops, enforcing peak memory bounds and zero leaks after `destroy()`.
 - **Order-invariant anytime Pareto curves:** `X_total(b) = sum_t min(b, x_t_final)` vs `SafeGeoMean*(b)`; `output_tokens` already includes `reasoning_tokens` (never double-counted).
 
 ---

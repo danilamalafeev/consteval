@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Run a pi coding agent on cpp-const-eval tasks in a sandbox and score all snapshots."""
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json

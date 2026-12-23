@@ -10,6 +10,7 @@
 #include <vector>
 
 #ifdef CONST_EVAL_TRACK_MEM
+#include <dlfcn.h>
 #if defined(__APPLE__)
 #include <malloc/malloc.h>
 #elif defined(__linux__)
@@ -110,53 +111,150 @@ struct MemScope {
 }  // namespace bench_util
 
 #ifdef CONST_EVAL_TRACK_MEM
-void* operator new(std::size_t sz) {
-    if (sz == 0) sz = 1;
-    void* p = std::malloc(sz);
-    if (!p) throw std::bad_alloc();
-    if (bench_util::g_mem_tracking) {
-        size_t u = bench_util::usable_size(p);
-        if (u == 0) u = sz;
-        bench_util::g_mem_current += static_cast<int64_t>(u);
-        if (bench_util::g_mem_current > bench_util::g_mem_peak) {
-            bench_util::g_mem_peak = bench_util::g_mem_current;
-        }
-        bench_util::g_mem_allocs++;
+namespace bench_util::detail {
+using malloc_fn = void* (*)(size_t);
+using calloc_fn = void* (*)(size_t, size_t);
+using realloc_fn = void* (*)(void*, size_t);
+using free_fn = void (*)(void*);
+using posix_memalign_fn = int (*)(void**, size_t, size_t);
+using aligned_alloc_fn = void* (*)(size_t, size_t);
+
+alignas(16) inline unsigned char g_boot_buf[16384];
+inline size_t g_boot_off = 0;
+inline bool g_in_dlsym = false;
+
+inline bool is_boot_ptr(const void* p) noexcept {
+    const auto* cp = static_cast<const unsigned char*>(p);
+    return cp >= g_boot_buf && cp < g_boot_buf + sizeof(g_boot_buf);
+}
+
+inline void* boot_alloc(size_t n) noexcept {
+    size_t aligned = (n + 15) & ~size_t(15);
+    if (g_boot_off + aligned > sizeof(g_boot_buf)) return nullptr;
+    void* p = g_boot_buf + g_boot_off;
+    g_boot_off += aligned;
+    return p;
+}
+
+template <class Fn>
+inline Fn resolve_sym(const char* name) noexcept {
+    bool prev = g_in_dlsym;
+    g_in_dlsym = true;
+    Fn fn = reinterpret_cast<Fn>(dlsym(RTLD_NEXT, name));
+    g_in_dlsym = prev;
+    return fn;
+}
+
+inline malloc_fn real_malloc() noexcept { static malloc_fn f = resolve_sym<malloc_fn>("malloc"); return f; }
+inline calloc_fn real_calloc() noexcept { static calloc_fn f = resolve_sym<calloc_fn>("calloc"); return f; }
+inline realloc_fn real_realloc() noexcept { static realloc_fn f = resolve_sym<realloc_fn>("realloc"); return f; }
+inline free_fn real_free() noexcept { static free_fn f = resolve_sym<free_fn>("free"); return f; }
+inline posix_memalign_fn real_posix_memalign() noexcept { static posix_memalign_fn f = resolve_sym<posix_memalign_fn>("posix_memalign"); return f; }
+inline aligned_alloc_fn real_aligned_alloc() noexcept { static aligned_alloc_fn f = resolve_sym<aligned_alloc_fn>("aligned_alloc"); return f; }
+
+inline void track_add(void* p, size_t fallback) noexcept {
+    if (!bench_util::g_mem_tracking || !p) return;
+    size_t u = bench_util::usable_size(p);
+    if (u == 0) u = fallback;
+    bench_util::g_mem_current += static_cast<int64_t>(u);
+    if (bench_util::g_mem_current > bench_util::g_mem_peak) {
+        bench_util::g_mem_peak = bench_util::g_mem_current;
     }
+    bench_util::g_mem_allocs++;
+}
+
+inline void track_sub(void* p) noexcept {
+    if (!bench_util::g_mem_tracking || !p || is_boot_ptr(p)) return;
+    bench_util::g_mem_current -= static_cast<int64_t>(bench_util::usable_size(p));
+}
+}  // namespace bench_util::detail
+
+extern "C" {
+void* malloc(std::size_t sz) {
+    if (bench_util::detail::g_in_dlsym) return bench_util::detail::boot_alloc(sz ? sz : 1);
+    auto fn = bench_util::detail::real_malloc();
+    if (!fn) return nullptr;
+    void* p = fn(sz ? sz : 1);
+    bench_util::detail::track_add(p, sz ? sz : 1);
+    return p;
+}
+
+void* calloc(std::size_t n, std::size_t sz) {
+    if (bench_util::detail::g_in_dlsym) return bench_util::detail::boot_alloc(n * sz);
+    auto fn = bench_util::detail::real_calloc();
+    if (!fn) return nullptr;
+    void* p = fn(n, sz);
+    bench_util::detail::track_add(p, n * sz);
+    return p;
+}
+
+void* realloc(void* ptr, std::size_t sz) {
+    if (bench_util::detail::is_boot_ptr(ptr)) return nullptr;
+    size_t old_u = (bench_util::g_mem_tracking && ptr) ? bench_util::usable_size(ptr) : 0;
+    auto fn = bench_util::detail::real_realloc();
+    if (!fn) return nullptr;
+    void* p = fn(ptr, sz);
+    if (bench_util::g_mem_tracking) {
+        if (p) {
+            bench_util::g_mem_current -= static_cast<int64_t>(old_u);
+            bench_util::detail::track_add(p, sz);
+        } else if (sz == 0 && ptr) {
+            bench_util::g_mem_current -= static_cast<int64_t>(old_u);
+        }
+    }
+    return p;
+}
+
+void free(void* ptr) {
+    if (!ptr || bench_util::detail::is_boot_ptr(ptr)) return;
+    bench_util::detail::track_sub(ptr);
+    if (auto fn = bench_util::detail::real_free()) fn(ptr);
+}
+
+int posix_memalign(void** memptr, std::size_t alignment, std::size_t size) {
+    auto fn = bench_util::detail::real_posix_memalign();
+    if (!fn) return 12;
+    int rc = fn(memptr, alignment, size);
+    if (rc == 0 && memptr) bench_util::detail::track_add(*memptr, size);
+    return rc;
+}
+
+void* aligned_alloc(std::size_t alignment, std::size_t size) {
+    auto fn = bench_util::detail::real_aligned_alloc();
+    if (!fn) return nullptr;
+    void* p = fn(alignment, size);
+    bench_util::detail::track_add(p, size);
+    return p;
+}
+}
+
+void* operator new(std::size_t sz) {
+    auto fn = bench_util::detail::real_malloc();
+    void* p = fn ? fn(sz ? sz : 1) : nullptr;
+    if (!p) throw std::bad_alloc();
+    bench_util::detail::track_add(p, sz ? sz : 1);
     return p;
 }
 
 void* operator new[](std::size_t sz) { return ::operator new(sz); }
 
 void operator delete(void* p) noexcept {
-    if (!p) return;
-    if (bench_util::g_mem_tracking) {
-        size_t u = bench_util::usable_size(p);
-        bench_util::g_mem_current -= static_cast<int64_t>(u);
-    }
-    std::free(p);
+    if (!p || bench_util::detail::is_boot_ptr(p)) return;
+    bench_util::detail::track_sub(p);
+    if (auto fn = bench_util::detail::real_free()) fn(p);
 }
 
 void operator delete[](void* p) noexcept { ::operator delete(p); }
 void operator delete(void* p, std::size_t) noexcept { ::operator delete(p); }
 void operator delete[](void* p, std::size_t) noexcept { ::operator delete(p); }
 
-// C++17 over-aligned allocations (e.g., alignas(64) structs / SIMD buffers)
 void* operator new(std::size_t sz, std::align_val_t al) {
-    if (sz == 0) sz = 1;
     std::size_t alignment = static_cast<std::size_t>(al);
     if (alignment < sizeof(void*)) alignment = sizeof(void*);
     void* p = nullptr;
-    if (posix_memalign(&p, alignment, sz) != 0 || !p) throw std::bad_alloc();
-    if (bench_util::g_mem_tracking) {
-        size_t u = bench_util::usable_size(p);
-        if (u == 0) u = sz;
-        bench_util::g_mem_current += static_cast<int64_t>(u);
-        if (bench_util::g_mem_current > bench_util::g_mem_peak) {
-            bench_util::g_mem_peak = bench_util::g_mem_current;
-        }
-        bench_util::g_mem_allocs++;
-    }
+    auto fn = bench_util::detail::real_posix_memalign();
+    if (!fn || fn(&p, alignment, sz ? sz : 1) != 0 || !p) throw std::bad_alloc();
+    bench_util::detail::track_add(p, sz ? sz : 1);
     return p;
 }
 

@@ -17,6 +17,8 @@ PALETTE = [
     "#DB2777",  # pink
     "#475569",  # slate
     "#EA580C",  # orange
+    "#0891B2",  # cyan
+    "#65A30D",  # lime
 ]
 
 FAILURE_REASONS = [
@@ -100,7 +102,7 @@ def pareto_frontier(points: list[tuple[float, float]]) -> list[tuple[float, floa
     return front
 
 
-def place_labels(ax, items: list[tuple[float, float, str, str]], min_dy: float = 0.068) -> None:
+def place_labels(ax, items: list[tuple[float, float, str, str]], min_dy: float = 0.078) -> None:
     """Place scatter annotations without overlaps using normalized axes repulsion."""
     if not items:
         return
@@ -118,14 +120,14 @@ def place_labels(ax, items: list[tuple[float, float, str, str]], min_dy: float =
     nodes.sort(key=lambda r: (-r[1], r[0]))
 
     # Iterative vertical repulsion (with horizontal stagger for tight clusters)
-    for _ in range(40):
+    for _ in range(55):
         moved = False
         for i in range(len(nodes)):
             for j in range(i + 1, len(nodes)):
                 dx = abs(nodes[i][2] - nodes[j][2])
                 dy = nodes[i][3] - nodes[j][3]
-                if dx < 0.34 and abs(dy) < min_dy:
-                    push = 0.52 * (min_dy - abs(dy))
+                if dx < 0.42 and abs(dy) < min_dy:
+                    push = 0.54 * (min_dy - abs(dy))
                     if dy >= 0:
                         nodes[i][3] += push
                         nodes[j][3] -= push
@@ -134,7 +136,7 @@ def place_labels(ax, items: list[tuple[float, float, str, str]], min_dy: float =
                         nodes[j][3] += push
                     moved = True
         for r in nodes:
-            r[3] = min(0.95, max(0.05, r[3]))
+            r[3] = min(0.95, max(0.06, r[3]))
         if not moved:
             break
 

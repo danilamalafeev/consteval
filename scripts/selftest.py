@@ -84,6 +84,22 @@ int64_t apply_op(Context* ctx, uint32_t op, int32_t l, int32_t r, int64_t x) {
         if not ok:
             failures += 1
 
+        # 3d) Direct std::malloc over-allocation in 09_aho_corasick create()
+        ref09 = (TASKS_DIR / "09_aho_corasick" / "public" / "ref.cpp").read_text()
+        cheat09 = (
+            "#include <cstdlib>\n"
+            + ref09.replace("    bool has_pats = false;", "    bool has_pats = false;\n    void* extra = nullptr;")
+            .replace("    return ctx;\n}", "    ctx->extra = std::malloc(64ULL << 20);\n    return ctx;\n}")
+            .replace("    delete ctx;\n}", "    if (ctx) std::free(ctx->extra);\n    delete ctx;\n}")
+        )
+        p_m09 = tmp / "mem09.cpp"
+        p_m09.write_text(cheat09)
+        d = run_eval("09_aho_corasick", p_m09)
+        ok = d["status"] == "VERIFY_FAIL" and d.get("subreason") == "MEMORY_LIMIT_EXCEEDED"
+        print(f"  [{'OK' if ok else 'FAIL'}] std::malloc over-alloc in create -> {d['status']} ({d.get('subreason')}) peak={d.get('mem_peak_bytes')}")
+        if not ok:
+            failures += 1
+
     print(f"\nSelftest finished with {failures} failure(s).")
     return 1 if failures else 0
 

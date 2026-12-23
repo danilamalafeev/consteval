@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Host evaluator for cpp-const-eval: static -> nm -u -> ASan/UBSan verify -> -O3 bench."""
 
+from __future__ import annotations
+
 import argparse
 import json
 import os
@@ -330,7 +332,8 @@ def evaluate_task(
             res["details"] = nm_err
             return res
 
-        rc, out, err, to = run_cmd([cxx, *b_flags, str(b_main_o), str(b_ref_o), str(b_cand_o), "-o", str(b_bin)], timeout)
+        link_extra = ["-ldl"] if platform.system() == "Linux" else []
+        rc, out, err, to = run_cmd([cxx, *b_flags, str(b_main_o), str(b_ref_o), str(b_cand_o), *link_extra, "-o", str(b_bin)], timeout)
         if to or rc != 0:
             res["status"] = "TIMEOUT" if to else "COMPILE_FAIL"
             res["details"] = tail(err or out)
